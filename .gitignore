@@ -1,0 +1,6 @@
+node_modules
+dist
+public/sql-wasm.wasm
+*.tsbuildinfo
+.DS_Store
+*.local
