@@ -1,19 +1,24 @@
 import React from 'react';
-import { Database, LogOut, Plus, X } from 'lucide-react';
+import { LogOut, Plus, Search, X } from 'lucide-react';
 import { useApp } from '../app/AppContext';
 import { getAllowedPages, PAGE_DEFINITIONS } from '../core/permissions';
 import { LayoutMode, PageId } from '../core/types/domain';
 import { AdminCenterCard } from '../features/admin/AdminCenterCard';
 import { ApprovalsCard } from '../features/approvals/ApprovalsCard';
+import { CertificatePreviewModal } from '../features/approvals/CertificatePreviewModal';
+import { UnifiedRequestModal } from '../features/approvals/UnifiedRequestModal';
 import { AttendanceCard } from '../features/attendance/AttendanceCard';
-import { LeaveRequestModal } from '../features/attendance/LeaveRequestModal';
-import { DesignSystemCard } from '../features/design/DesignSystemCard';
+import { DirectoryCard } from '../features/directory/DirectoryCard';
+import { InsightsCard } from '../features/insights/InsightsCard';
 import { EmployeeProfileDrawer } from '../features/organization/EmployeeProfileDrawer';
 import { OnboardModal } from '../features/organization/OnboardModal';
 import { OrganizationCard } from '../features/organization/OrganizationCard';
 import { PayrollCard } from '../features/payroll/PayrollCard';
+import { RecruitmentCard } from '../features/recruitment/RecruitmentCard';
 import { TeamCard } from '../features/team/TeamCard';
 import { WorkbenchCard } from '../features/workbench/WorkbenchCard';
+import { CommandPalette } from './CommandPalette';
+import { NotificationPopover } from './NotificationPopover';
 import { PageCard } from './PageCard';
 import { PageIcon } from './PageIcon';
 import { ThemeControls } from './ThemeControls';
@@ -22,20 +27,24 @@ function renderCardContent(pageId: PageId): React.ReactNode {
   switch (pageId) {
     case 'workbench':
       return <WorkbenchCard />;
+    case 'directory':
+      return <DirectoryCard />;
     case 'team':
       return <TeamCard />;
     case 'organization':
       return <OrganizationCard />;
+    case 'recruitment':
+      return <RecruitmentCard />;
     case 'attendance':
       return <AttendanceCard />;
     case 'approvals':
       return <ApprovalsCard />;
     case 'payroll':
       return <PayrollCard />;
+    case 'insights':
+      return <InsightsCard />;
     case 'admin':
       return <AdminCenterCard />;
-    case 'design-system':
-      return <DesignSystemCard />;
     default:
       return null;
   }
@@ -55,7 +64,10 @@ export const WorkspaceShell: React.FC = () => {
     closeCard,
     moveCard,
     toggleFocusCard,
-    applyPreset
+    applyPreset,
+    openEmployeeProfile,
+    openRequestModal,
+    setCommandPaletteOpen
   } = useApp();
 
   if (!currentUser) return null;
@@ -76,7 +88,7 @@ export const WorkspaceShell: React.FC = () => {
 
   return (
     <div className="workspace-shell">
-      <aside className="workspace-sidebar">
+      <aside className="workspace-sidebar no-print">
         <div className="sidebar-brand">
           <div className="brand-mark">
             <svg
@@ -98,7 +110,7 @@ export const WorkspaceShell: React.FC = () => {
           <div style={{ minWidth: 0 }}>
             <div style={{ fontWeight: 600, fontSize: '15px', lineHeight: 1.2 }}>SimOA</div>
             <div className="muted-text" style={{ fontSize: '12px' }}>
-              多卡片协同工作区
+              组织与协同办公平台
             </div>
           </div>
         </div>
@@ -144,42 +156,64 @@ export const WorkspaceShell: React.FC = () => {
         <div className="sidebar-footer">
           <div className="subtle-box" style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-              <span style={{ fontSize: '12px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                <Database size={13} style={{ color: 'var(--success)' }} />
-                {currentUser.roleLabel}
-              </span>
+              <span style={{ fontSize: '12px', fontWeight: 600 }}>{currentUser.roleLabel}</span>
               <span className="badge badge-primary tabular-nums">{allowedPages.length} 页可用</span>
             </div>
             <p className="muted-text" style={{ fontSize: '12px', lineHeight: 1.5 }}>
               {currentUser.role === 'super_admin'
-                ? '最高权限：可访问全部管理页并多卡并行操作。'
+                ? '全局权限：可访问全部管理页面，并支持多卡片并排对照办公。'
                 : currentUser.role === 'manager'
-                ? '部门权限：仅显示个人与本部门管理页面。'
-                : '员工自助：仅保留个人高频功能，简洁免打扰。'}
+                ? '部门权限：可查看本部门团队、审批与考勤数据。'
+                : '个人自助：已自动精简为常用个人服务与通讯录。'}
             </p>
           </div>
         </div>
       </aside>
 
       <div className="workspace-main-col">
-        <header className="topbar">
+        <header className="topbar no-print">
           <div className="topbar-inner">
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              <span style={{ fontWeight: 600, fontSize: '14px' }}>{currentUser.displayName}</span>
-              <span className={`badge ${roleBadgeCls}`}>{currentUser.roleLabel}</span>
-              <span className="muted-text" style={{ fontSize: '12px' }}>
-                · {currentUser.title}（{currentUser.deptName}）
-              </span>
+              <button
+                type="button"
+                className="user-profile-trigger"
+                title="点击查看个人档案"
+                onClick={() => openEmployeeProfile(currentUser.employeeId)}
+              >
+                <span className={`avatar-circle ${roleBadgeCls}`} style={{ width: '28px', height: '28px' }}>
+                  {currentUser.avatar}
+                </span>
+                <span style={{ fontWeight: 600, fontSize: '13px' }}>{currentUser.displayName}</span>
+                <span className={`badge ${roleBadgeCls}`}>{currentUser.roleLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                className="search-pill-trigger"
+                onClick={() => setCommandPaletteOpen(true)}
+              >
+                <Search size={13} />
+                <span>搜索功能、同事或快捷办事...</span>
+                <kbd className="kbd-hint">⌘K</kbd>
+              </button>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              <ThemeControls />
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => openRequestModal('请假申请')}
+              >
+                <Plus size={14} /> 发起申请
+              </button>
+              <NotificationPopover />
+              <ThemeControls compact />
               <button
                 type="button"
                 className="btn btn-secondary"
                 onClick={() => void logout()}
               >
-                <LogOut size={14} /> 切换账号
+                <LogOut size={14} /> <span className="hide-sm">切换账号</span>
               </button>
             </div>
           </div>
@@ -201,7 +235,7 @@ export const WorkspaceShell: React.FC = () => {
           </nav>
         </header>
 
-        <div className="workspace-toolbar">
+        <div className="workspace-toolbar no-print">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <span className="muted-text" style={{ fontSize: '12px' }}>
               已打开卡片：
@@ -251,6 +285,15 @@ export const WorkspaceShell: React.FC = () => {
                   预设：四卡工作区
                 </button>
               </>
+            ) : currentUser.role === 'manager' ? (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '5px 10px', fontSize: '12px' }}
+                onClick={() => applyPreset('manager-core')}
+              >
+                预设：团队+审批
+              </button>
             ) : null}
           </div>
 
@@ -276,7 +319,7 @@ export const WorkspaceShell: React.FC = () => {
           </div>
         </div>
 
-        <main className="workspace-deck">
+        <main className="workspace-deck no-print">
           {cardsToRender.length === 0 ? (
             <div
               className="panel"
@@ -337,8 +380,10 @@ export const WorkspaceShell: React.FC = () => {
       </div>
 
       <EmployeeProfileDrawer />
-      <LeaveRequestModal />
+      <UnifiedRequestModal />
       <OnboardModal />
+      <CommandPalette />
+      <CertificatePreviewModal />
     </div>
   );
 };

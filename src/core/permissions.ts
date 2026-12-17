@@ -9,7 +9,17 @@ import {
 export interface PageDefinition {
   id: PageId;
   label: string;
-  icon: 'home' | 'users' | 'building' | 'calendar' | 'checkSquare' | 'wallet' | 'shield' | 'palette';
+  icon:
+    | 'home'
+    | 'directory'
+    | 'users'
+    | 'building'
+    | 'userPlus'
+    | 'calendar'
+    | 'checkSquare'
+    | 'wallet'
+    | 'barChart'
+    | 'shield';
   roles: RoleType[];
   scopeByRole: Partial<Record<RoleType, string>>;
   description: string;
@@ -28,11 +38,21 @@ export const PAGE_DEFINITIONS: PageDefinition[] = [
     icon: 'home',
     roles: ['employee', 'manager', 'super_admin'],
     scopeByRole: {
-      employee: '个人自助',
-      manager: '本部门概览',
-      super_admin: '全局运营概览'
+      employee: '公告与快捷办事',
+      manager: '团队待办与公告',
+      super_admin: '全局运营与公告'
     },
-    description: '快捷打卡、角色专属待办提醒与常用入口'
+    description: '公司公告、今日打卡、快捷办事入口与角色待办'
+  },
+  {
+    id: 'directory',
+    label: '同事通讯录',
+    icon: 'directory',
+    roles: ['employee'],
+    scopeByRole: {
+      employee: '全员公开联络信息'
+    },
+    description: '检索跨部门同事岗位、邮箱与今日在岗状态'
   },
   {
     id: 'team',
@@ -42,7 +62,7 @@ export const PAGE_DEFINITIONS: PageDefinition[] = [
     scopeByRole: {
       manager: '仅限本部门'
     },
-    description: '查看本部门成员状态与当日出勤情况'
+    description: '查看本部门成员状态、考勤出勤与团队提醒'
   },
   {
     id: 'organization',
@@ -52,7 +72,17 @@ export const PAGE_DEFINITIONS: PageDefinition[] = [
     scopeByRole: {
       super_admin: '全公司 · 仅最高权限'
     },
-    description: '全公司部门树、花名册、入转调离与 360° 档案'
+    description: '交互式组织架构图、员工花名册、编辑/调薪与 360° 档案'
+  },
+  {
+    id: 'recruitment',
+    label: '招聘与入职',
+    icon: 'userPlus',
+    roles: ['super_admin'],
+    scopeByRole: {
+      super_admin: '人才管线 · 仅最高权限'
+    },
+    description: '候选人面试/Offer/待入职管线及一键正式建档'
   },
   {
     id: 'attendance',
@@ -60,11 +90,11 @@ export const PAGE_DEFINITIONS: PageDefinition[] = [
     icon: 'calendar',
     roles: ['employee', 'manager', 'super_admin'],
     scopeByRole: {
-      employee: '个人考勤与请假',
-      manager: '个人假勤',
+      employee: '考勤日历与补卡请假',
+      manager: '个人与本部门考勤',
       super_admin: '考勤日历与全员汇总'
     },
-    description: '假期余额实时校验、考勤日历与出勤汇总'
+    description: '多月份考勤日历、异常补卡、假期余额与部门汇总'
   },
   {
     id: 'approvals',
@@ -72,11 +102,11 @@ export const PAGE_DEFINITIONS: PageDefinition[] = [
     icon: 'checkSquare',
     roles: ['employee', 'manager', 'super_admin'],
     scopeByRole: {
-      employee: '仅本人发起记录',
-      manager: '本部门审批流转',
-      super_admin: '全公司审批与联动'
+      employee: '我的申请与证明打印',
+      manager: '部门审批与本人发起',
+      super_admin: '全公司审批与模板配置'
     },
-    description: '审批流转、同意/驳回操作与业务数据自动联动'
+    description: '覆盖请假、补卡、加班、出差、报销、证明与用品领用'
   },
   {
     id: 'payroll',
@@ -86,9 +116,19 @@ export const PAGE_DEFINITIONS: PageDefinition[] = [
     scopeByRole: {
       employee: '个人工资条与OKR',
       manager: '个人工资条与目标',
-      super_admin: '全员算薪发放与OKR'
+      super_admin: '全员算薪明细与OKR'
     },
-    description: '隐私遮罩电子工资条、月度算薪与季度 OKR'
+    description: '隐私电子工资条、HR 全员算薪明细调整与季度 OKR'
+  },
+  {
+    id: 'insights',
+    label: '人力洞察',
+    icon: 'barChart',
+    roles: ['super_admin'],
+    scopeByRole: {
+      super_admin: '经营看板 · 仅最高权限'
+    },
+    description: '部门编制利用率、人力结构分布与月度薪酬成本分析'
   },
   {
     id: 'admin',
@@ -98,17 +138,7 @@ export const PAGE_DEFINITIONS: PageDefinition[] = [
     scopeByRole: {
       super_admin: '仅最高权限'
     },
-    description: '三级权限控制、账号管理与本地 SQLite 备份恢复'
-  },
-  {
-    id: 'design-system',
-    label: '设计规范',
-    icon: 'palette',
-    roles: ['super_admin'],
-    scopeByRole: {
-      super_admin: '仅最高权限'
-    },
-    description: '多主题色彩令牌与前后端解耦架构说明'
+    description: '账号权限、操作审计日志、数据备份恢复与设计规范'
   }
 ];
 
@@ -121,46 +151,52 @@ export interface PermissionMatrixRow {
 
 export const PERMISSION_MATRIX_ROWS: PermissionMatrixRow[] = [
   {
-    moduleName: '工作台',
-    employee: '个人打卡、假期余额、本人待办',
-    manager: '本部门在岗统计与待我审批',
-    superAdmin: '全公司人力规模、转正与合同预警'
+    moduleName: '工作台与公告',
+    employee: '查看公司公告、打卡与 6 项快捷办事',
+    manager: '查看公告、打卡、本部门在岗与待审预警',
+    superAdmin: '发布/置顶公告、全公司规模与合同转正预警'
   },
   {
-    moduleName: '组织架构与花名册',
+    moduleName: '通讯录与组织花名册',
+    employee: '「同事通讯录」仅见非敏感岗位与邮箱',
+    manager: '「我的团队」仅见本部门成员与在岗',
+    superAdmin: '「组织与员工」全公司架构图、调薪、入转调离'
+  },
+  {
+    moduleName: '招聘与待入职管线',
     employee: '不可见',
-    manager: '仅「我的团队」（本部门成员只读）',
-    superAdmin: '全公司组织树、入职建档、转正/调岗/离职'
+    manager: '不可见',
+    superAdmin: '候选人面试/Offer/待入职管理与一键转员工建档'
   },
   {
     moduleName: '假勤管理',
-    employee: '个人日历、余额查看与请假申请',
-    manager: '个人日历与请假申请',
-    superAdmin: '个人日历 + 全公司考勤月度汇总'
+    employee: '多月考勤日历、余额、在线补卡/请假/加班',
+    manager: '个人日历 + 本部门考勤汇总统计',
+    superAdmin: '个人日历 + 全公司各部门考勤月度汇总'
   },
   {
     moduleName: '审批中心',
-    employee: '仅看「我发起的 / 已处理」（不可审批）',
-    manager: '处理本部门待我审批单据',
-    superAdmin: '全局审批处理与状态联动'
+    employee: '发起 7 类申请、撤回待审单、打印已批证明',
+    manager: '审批本部门他人申请 + 查看「我发起的」',
+    superAdmin: '全公司审批联动 + 配置审批流程模板'
   },
   {
     moduleName: '薪酬与绩效',
-    employee: '个人隐私工资条与 OKR 进度更新',
-    manager: '个人隐私工资条与目标追踪',
-    superAdmin: '全员月度算薪预览与一键发放工资条'
+    employee: '隐私工资条打印 + 个人 OKR 新建与进度更新',
+    manager: '隐私工资条 + 团队 OKR 目标查看与更新',
+    superAdmin: '全员算薪明细调奖金、一键发薪与全局 OKR'
   },
   {
-    moduleName: '权限与 SQLite 数据中心',
+    moduleName: '人力洞察分析',
     employee: '不可见',
     manager: '不可见',
-    superAdmin: '账号权限调整、.sqlite 导出/导入/重置'
+    superAdmin: '编制利用率、城市结构与薪酬成本可视化看板'
   },
   {
-    moduleName: '设计规范与主题令牌',
-    employee: '仅顶栏切换个人主题偏好',
-    manager: '仅顶栏切换个人主题偏好',
-    superAdmin: '完整设计系统卡片与架构参考'
+    moduleName: '权限、审计与数据中心',
+    employee: '仅顶栏切换个人外观主题',
+    manager: '仅顶栏切换个人外观主题',
+    superAdmin: '账号启停与赋权、操作审计日志、.sqlite 导出导入'
   }
 ];
 

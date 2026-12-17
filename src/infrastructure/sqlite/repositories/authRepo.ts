@@ -1,4 +1,10 @@
-import { getDefaultWorkspaceForRole, ROLE_LABELS, assertRole, canAccessPage } from '../../../core/permissions';
+import {
+  assertRole,
+  canAccessPage,
+  getAllowedPages,
+  getDefaultWorkspaceForRole,
+  ROLE_LABELS
+} from '../../../core/permissions';
 import { IAuthRepository } from '../../../core/repositories';
 import {
   ActorContext,
@@ -14,6 +20,7 @@ import {
   ValidationError
 } from '../../../core/types/domain';
 import { SqliteEngine } from '../sqliteEngine';
+import { recordAuditLog } from './helpers';
 
 const SESSION_KEY = 'simoa_active_user_id';
 
@@ -79,9 +86,9 @@ export class SqliteAuthRepository implements IAuthRepository {
 
   async listDemoAccounts(): Promise<DemoAccountCard[]> {
     const descriptions: Record<string, string> = {
-      admin: '可查看全部 7 个管理页面，默认双卡并排，支持多页面卡片并行与账号权限管理',
-      manager: '仅可见工作台、本部门团队（不可见全公司花名册）、假勤、团队审批与目标',
-      employee: '仅可见个人工作台、我的假勤、我的审批记录与我的隐私工资条，界面极简零干扰'
+      admin: '可查看全部 8 个管理页面，包含组织架构图、招聘管线、全员算薪、人力洞察与审计中心',
+      manager: '仅可见工作台、本部门团队（不可见全公司花名册）、假勤、部门审批与目标',
+      employee: '仅可见个人工作台、同事通讯录、我的假勤、7 类自助申请与隐私工资条'
     };
     const rows = this.engine.queryAll<UserJoinRow>(
       `SELECT u.id AS userId, u.username, u.password_hash AS passwordHash, u.role, u.status AS userStatus,
@@ -104,7 +111,7 @@ export class SqliteAuthRepository implements IAuthRepository {
       deptName: row.deptName,
       title: row.title,
       summary: descriptions[row.username] ?? '点击体验该角色工作区',
-      pageCount: row.role === 'super_admin' ? 7 : row.role === 'manager' ? 5 : 4
+      pageCount: getAllowedPages(row.role).length
     }));
   }
 
@@ -196,6 +203,7 @@ export class SqliteAuthRepository implements IAuthRepository {
         'UPDATE user_preferences SET layout_mode = ?, open_cards_json = ? WHERE user_id = ?',
         [defaults.layoutMode, JSON.stringify(defaults.openCards), userId]
       );
+      recordAuditLog(this.engine, actor, '调整账号权限', existing.username, `角色变更为 ${ROLE_LABELS[role]}`);
     });
 
     const updated = this.engine.queryOne<UserAccountSummary>(
@@ -209,6 +217,103 @@ export class SqliteAuthRepository implements IAuthRepository {
     );
     if (!updated) throw new NotFoundError('账号不存在');
     return updated;
+  }
+
+  async setUserStatus(
+    actor: ActorContext,
+    userId: string,
+    status: 'active' | 'disabled'
+  ): Promise<UserAccountSummary> {
+    assertRole(actor, ['super_admin'], '停用或启用系统账号');
+    const existing = this.engine.queryOne<{ id: string; username: string }>(
+      'SELECT id, username FROM users WHERE id = ?',
+      [userId]
+    );
+    if (!existing) throw new NotFoundError('账号不存在');
+    if (existing.username === 'admin' && status === 'disabled') {
+      throw new ValidationError('主管理员账号不可停用');
+    }
+
+    this.engine.transaction(() => {
+      this.engine.run('UPDATE users SET status = ? WHERE id = ?', [status, userId]);
+      recordAuditLog(
+        this.engine,
+        actor,
+        status === 'active' ? '启用账号' : '停用账号',
+        existing.username,
+        status === 'active' ? '已恢复登录权限' : '已禁止登录系统'
+      );
+    });
+
+    const updated = this.engine.queryOne<UserAccountSummary>(
+      `SELECT u.id, u.username, e.name, u.role, e.department_id AS departmentId,
+              d.name AS deptName, u.status, u.employee_id AS employeeId
+       FROM users u
+       JOIN employees e ON e.id = u.employee_id
+       JOIN departments d ON d.id = e.department_id
+       WHERE u.id = ?`,
+      [userId]
+    );
+    if (!updated) throw new NotFoundError('账号不存在');
+    return updated;
+  }
+
+  async createAccountForEmployee(
+    actor: ActorContext,
+    employeeId: string,
+    username: string,
+    role: RoleType
+  ): Promise<UserAccountSummary> {
+    assertRole(actor, ['super_admin'], '为员工开通登录账号');
+    const cleanUsername = username.trim().toLowerCase();
+    if (!cleanUsername || cleanUsername.length < 2) {
+      throw new ValidationError('登录账号至少需要 2 个字符');
+    }
+    const emp = this.engine.queryOne<{ id: string; name: string }>(
+      'SELECT id, name FROM employees WHERE id = ?',
+      [employeeId]
+    );
+    if (!emp) throw new NotFoundError('员工不存在');
+
+    const dupUser = this.engine.queryOne<{ id: string }>(
+      'SELECT id FROM users WHERE username = ? OR employee_id = ?',
+      [cleanUsername, employeeId]
+    );
+    if (dupUser) {
+      throw new ValidationError('该登录名已存在或该员工已开通账号');
+    }
+
+    const userId = 'u-' + Date.now().toString(36);
+    const defaults = getDefaultWorkspaceForRole(role);
+
+    this.engine.transaction(() => {
+      this.engine.run(
+        "INSERT INTO users (id, username, password_hash, role, employee_id, status) VALUES (?, ?, '123456', ?, ?, 'active')",
+        [userId, cleanUsername, role, employeeId]
+      );
+      this.engine.run(
+        "INSERT INTO user_preferences (user_id, theme, accent, layout_mode, open_cards_json) VALUES (?, 'light', 'blue', ?, ?)",
+        [userId, defaults.layoutMode, JSON.stringify(defaults.openCards)]
+      );
+      recordAuditLog(
+        this.engine,
+        actor,
+        '开通登录账号',
+        `${emp.name} (${cleanUsername})`,
+        `初始权限：${ROLE_LABELS[role]}，初始密码 123456`
+      );
+    });
+
+    const created = this.engine.queryOne<UserAccountSummary>(
+      `SELECT u.id, u.username, e.name, u.role, e.department_id AS departmentId,
+              d.name AS deptName, u.status, u.employee_id AS employeeId
+       FROM users u
+       JOIN employees e ON e.id = u.employee_id
+       JOIN departments d ON d.id = e.department_id
+       WHERE u.id = ?`,
+      [userId]
+    );
+    return created!;
   }
 
   async getUserPreferences(userId: string): Promise<UserPreferences> {
@@ -238,9 +343,13 @@ export class SqliteAuthRepository implements IAuthRepository {
 
     let parsedCards: PageId[] = defaults.openCards;
     try {
-      const raw = JSON.parse(row.open_cards_json) as PageId[];
+      const raw = (JSON.parse(row.open_cards_json) as string[]).map((id) =>
+        id === 'design-system' ? 'admin' : id
+      ) as PageId[];
       const valid = raw.filter((id) => canAccessPage(role, id));
-      if (valid.length > 0) parsedCards = valid;
+      if (valid.length > 0) {
+        parsedCards = Array.from(new Set(valid));
+      }
     } catch {
       parsedCards = defaults.openCards;
     }

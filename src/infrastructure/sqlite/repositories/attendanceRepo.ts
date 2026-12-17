@@ -8,6 +8,7 @@ import {
   LeaveBalance
 } from '../../../core/types/domain';
 import { SqliteEngine } from '../sqliteEngine';
+import { getDepartmentSubtreeIds } from './helpers';
 
 const TODAY_WORK_DATE = '2026-12-16';
 
@@ -144,10 +145,17 @@ export class SqliteAttendanceRepository implements IAttendanceRepository {
     actor: ActorContext,
     yearMonth: string
   ): Promise<DepartmentAttendanceSummary[]> {
-    assertRole(actor, ['super_admin'], '查看全公司考勤月度汇总');
-    const depts = this.engine.queryAll<{ id: string; name: string }>(
-      'SELECT id, name FROM departments ORDER BY id'
-    );
+    assertRole(actor, ['manager', 'super_admin'], '查看部门考勤月度汇总');
+
+    const allowedDepts =
+      actor.role === 'manager'
+        ? new Set(getDepartmentSubtreeIds(this.engine, actor.departmentId))
+        : null;
+
+    const depts = this.engine
+      .queryAll<{ id: string; name: string }>('SELECT id, name FROM departments ORDER BY id')
+      .filter((d) => !allowedDepts || allowedDepts.has(d.id));
+
     const summaries: DepartmentAttendanceSummary[] = [];
 
     for (const d of depts) {
@@ -175,7 +183,7 @@ export class SqliteAttendanceRepository implements IAttendanceRepository {
       const lateCount = Number(lateRow?.cnt ?? 0);
       const leaveDays = Number(leaveRow?.cnt ?? 0) * 0.5;
       const attendanceRate = Number(
-        Math.max(92, 100 - lateCount * 0.6 - leaveDays * 0.8).toFixed(1)
+        Math.max(90, 100 - lateCount * 0.6 - leaveDays * 0.8).toFixed(1)
       );
 
       summaries.push({

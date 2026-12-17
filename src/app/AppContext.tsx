@@ -13,9 +13,11 @@ import {
 import { IDataRepositories } from '../core/repositories';
 import {
   AccentId,
+  ApprovalRequestDetail,
   LayoutMode,
   PageId,
   SessionUser,
+  SubmitApprovalDto,
   ThemeId,
   UserPreferences
 } from '../core/types/domain';
@@ -27,6 +29,12 @@ export interface ToastMessage {
   id: string;
   message: string;
   tone: ToastTone;
+}
+
+export interface RequestModalState {
+  open: boolean;
+  initialCategory: SubmitApprovalDto['category'];
+  prefillDate?: string;
 }
 
 interface AppContextValue {
@@ -41,10 +49,14 @@ interface AppContextValue {
   focusedCardId: PageId | null;
   highlightCardId: PageId | null;
   selectedProfileEmpId: string | null;
-  leaveModalOpen: boolean;
+  requestModalState: RequestModalState;
   onboardModalOpen: boolean;
+  commandPaletteOpen: boolean;
+  certificatePreview: ApprovalRequestDetail | null;
+  deepLinkApprovalId: string | null;
   dataVersion: number;
   pendingBadgeCount: number;
+  unreadNotificationCount: number;
   toasts: ToastMessage[];
   showToast: (message: string, tone?: ToastTone) => void;
   login: (username: string, password: string) => Promise<void>;
@@ -56,10 +68,17 @@ interface AppContextValue {
   closeCard: (pageId: PageId) => void;
   moveCard: (pageId: PageId, dir: -1 | 1) => void;
   toggleFocusCard: (pageId: PageId) => void;
-  applyPreset: (preset: 'split-core' | 'quad') => void;
+  applyPreset: (preset: 'split-core' | 'quad' | 'manager-core') => void;
   openEmployeeProfile: (empId: string | null) => void;
-  setLeaveModalOpen: (open: boolean) => void;
+  openRequestModal: (
+    category?: SubmitApprovalDto['category'],
+    prefillDate?: string
+  ) => void;
+  closeRequestModal: () => void;
   setOnboardModalOpen: (open: boolean) => void;
+  setCommandPaletteOpen: (open: boolean) => void;
+  setCertificatePreview: (req: ApprovalRequestDetail | null) => void;
+  setDeepLinkApprovalId: (id: string | null) => void;
   notifyDataChanged: (toastMessage?: string, tone?: ToastTone) => void;
 }
 
@@ -79,11 +98,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [highlightCardId, setHighlightCardId] = useState<PageId | null>(null);
 
   const [selectedProfileEmpId, setSelectedProfileEmpId] = useState<string | null>(null);
-  const [leaveModalOpen, setLeaveModalOpen] = useState(false);
+  const [requestModalState, setRequestModalState] = useState<RequestModalState>({
+    open: false,
+    initialCategory: '请假申请'
+  });
   const [onboardModalOpen, setOnboardModalOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [certificatePreview, setCertificatePreview] = useState<ApprovalRequestDetail | null>(null);
+  const [deepLinkApprovalId, setDeepLinkApprovalId] = useState<string | null>(null);
 
   const [dataVersion, setDataVersion] = useState(0);
   const [pendingBadgeCount, setPendingBadgeCount] = useState(0);
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const showToast = useCallback((message: string, tone: ToastTone = 'success') => {
@@ -94,9 +120,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, 3200);
   }, []);
 
-  const refreshPendingCount = useCallback(
+  const refreshBadges = useCallback(
     async (repoSet: IDataRepositories, user: SessionUser | null) => {
-      if (!user || user.role === 'employee') {
+      if (!user) {
+        setPendingBadgeCount(0);
+        setUnreadNotificationCount(0);
+        return;
+      }
+      try {
+        const notifs = await repoSet.notifications.listNotifications(user);
+        setUnreadNotificationCount(notifs.filter((n) => !n.isRead).length);
+      } catch {
+        setUnreadNotificationCount(0);
+      }
+      if (user.role === 'employee') {
         setPendingBadgeCount(0);
         return;
       }
@@ -110,13 +147,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     []
   );
 
-  // Sync theme and accent to documentElement
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     document.documentElement.setAttribute('data-accent', accent);
   }, [theme, accent]);
 
-  // Bootstrap SQLite WASM & restore active session if present
+  // Global keyboard shortcuts: Cmd/Ctrl+K for search, Escape to close active overlay
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && currentUser) {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (commandPaletteOpen) setCommandPaletteOpen(false);
+        else if (certificatePreview) setCertificatePreview(null);
+        else if (requestModalState.open) setRequestModalState((prev) => ({ ...prev, open: false }));
+        else if (onboardModalOpen) setOnboardModalOpen(false);
+        else if (selectedProfileEmpId) setSelectedProfileEmpId(null);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [
+    currentUser,
+    commandPaletteOpen,
+    certificatePreview,
+    requestModalState.open,
+    onboardModalOpen,
+    selectedProfileEmpId
+  ]);
+
   useEffect(() => {
     let active = true;
     (async () => {
@@ -134,11 +196,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setAccentState(prefs.accent);
           setLayoutModeState(prefs.layoutMode);
           setOpenCardsState(prefs.openCards);
-          await refreshPendingCount(repoSet, existingUser);
+          await refreshBadges(repoSet, existingUser);
         }
       } catch (err) {
         if (!active) return;
-        setBootError(err instanceof Error ? err.message : '初始化本地 SQLite 数据库失败');
+        setBootError(err instanceof Error ? err.message : '初始化本地存储失败');
       } finally {
         if (active) setBootLoading(false);
       }
@@ -146,7 +208,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       active = false;
     };
-  }, [refreshPendingCount]);
+  }, [refreshBadges]);
 
   const persistPrefs = useCallback(
     (partial: Partial<UserPreferences>, userOverride?: SessionUser) => {
@@ -163,8 +225,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const user = await repos.auth.login(username, password);
       const prefs = await repos.auth.getUserPreferences(user.userId);
       setCurrentUser(user);
-      // Preserve user's chosen pre-login theme/accent if they just switched it on login screen,
-      // or load saved preferences cleanly while persisting current theme
       const nextLayout = prefs.layoutMode;
       const nextCards = prefs.openCards.filter((id) => canAccessPage(user.role, id));
       const fallback = getDefaultWorkspaceForRole(user.role);
@@ -174,18 +234,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setFocusedCardId(null);
       setHighlightCardId(finalCards[0] ?? null);
       setSelectedProfileEmpId(null);
-      setLeaveModalOpen(false);
+      setRequestModalState({ open: false, initialCategory: '请假申请' });
       setOnboardModalOpen(false);
+      setCommandPaletteOpen(false);
+      setCertificatePreview(null);
       await repos.auth.saveUserPreferences(user.userId, {
         theme,
         accent,
         layoutMode: nextLayout,
         openCards: finalCards
       });
-      await refreshPendingCount(repos, user);
+      await refreshBadges(repos, user);
       showToast(`已登录：${user.displayName}（${user.roleLabel}）`);
     },
-    [repos, theme, accent, refreshPendingCount, showToast]
+    [repos, theme, accent, refreshBadges, showToast]
   );
 
   const logout = useCallback(async () => {
@@ -193,10 +255,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await repos.auth.logout();
     setCurrentUser(null);
     setSelectedProfileEmpId(null);
-    setLeaveModalOpen(false);
+    setRequestModalState({ open: false, initialCategory: '请假申请' });
     setOnboardModalOpen(false);
+    setCommandPaletteOpen(false);
+    setCertificatePreview(null);
     setFocusedCardId(null);
     setPendingBadgeCount(0);
+    setUnreadNotificationCount(0);
     showToast('已退出登录，可切换其他权限账号体验');
   }, [repos, showToast]);
 
@@ -221,7 +286,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!currentUser) return;
       setFocusedCardId(null);
       setLayoutModeState(mode);
-      let nextCards = [...openCards];
+      const nextCards = [...openCards];
       if ((mode === 'split' || mode === 'grid') && nextCards.length < 2) {
         const nextAllowed = getAllowedPages(currentUser.role).find(
           (p) => !nextCards.includes(p.id)
@@ -301,37 +366,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const applyPreset = useCallback(
-    (preset: 'split-core' | 'quad') => {
-      if (!currentUser || currentUser.role !== 'super_admin') return;
+    (preset: 'split-core' | 'quad' | 'manager-core') => {
+      if (!currentUser) return;
       setFocusedCardId(null);
-      if (preset === 'split-core') {
+      if (preset === 'split-core' && currentUser.role === 'super_admin') {
         const nextCards: PageId[] = ['approvals', 'organization'];
         setLayoutModeState('split');
         setOpenCardsState(nextCards);
         setHighlightCardId('approvals');
         persistPrefs({ layoutMode: 'split', openCards: nextCards });
-      } else {
-        const nextCards: PageId[] = ['workbench', 'approvals', 'organization', 'attendance'];
+      } else if (preset === 'quad' && currentUser.role === 'super_admin') {
+        const nextCards: PageId[] = ['workbench', 'approvals', 'organization', 'insights'];
         setLayoutModeState('grid');
         setOpenCardsState(nextCards);
         setHighlightCardId('workbench');
         persistPrefs({ layoutMode: 'grid', openCards: nextCards });
+      } else if (preset === 'manager-core' && currentUser.role === 'manager') {
+        const nextCards: PageId[] = ['team', 'approvals'];
+        setLayoutModeState('split');
+        setOpenCardsState(nextCards);
+        setHighlightCardId('team');
+        persistPrefs({ layoutMode: 'split', openCards: nextCards });
       }
     },
     [currentUser, persistPrefs]
   );
 
+  const openRequestModal = useCallback(
+    (category: SubmitApprovalDto['category'] = '请假申请', prefillDate?: string) => {
+      setRequestModalState({
+        open: true,
+        initialCategory: category,
+        prefillDate
+      });
+    },
+    []
+  );
+
+  const closeRequestModal = useCallback(() => {
+    setRequestModalState((prev) => ({ ...prev, open: false }));
+  }, []);
+
   const notifyDataChanged = useCallback(
     (toastMessage?: string, tone: ToastTone = 'success') => {
       setDataVersion((v) => v + 1);
       if (repos && currentUser) {
-        void refreshPendingCount(repos, currentUser);
+        void refreshBadges(repos, currentUser);
       }
       if (toastMessage) {
         showToast(toastMessage, tone);
       }
     },
-    [repos, currentUser, refreshPendingCount, showToast]
+    [repos, currentUser, refreshBadges, showToast]
   );
 
   return (
@@ -348,10 +434,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         focusedCardId,
         highlightCardId,
         selectedProfileEmpId,
-        leaveModalOpen,
+        requestModalState,
         onboardModalOpen,
+        commandPaletteOpen,
+        certificatePreview,
+        deepLinkApprovalId,
         dataVersion,
         pendingBadgeCount,
+        unreadNotificationCount,
         toasts,
         showToast,
         login,
@@ -365,8 +455,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         toggleFocusCard,
         applyPreset,
         openEmployeeProfile: setSelectedProfileEmpId,
-        setLeaveModalOpen,
+        openRequestModal,
+        closeRequestModal,
         setOnboardModalOpen,
+        setCommandPaletteOpen,
+        setCertificatePreview,
+        setDeepLinkApprovalId,
         notifyDataChanged
       }}
     >

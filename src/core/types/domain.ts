@@ -5,18 +5,31 @@ export type LayoutMode = 'single' | 'split' | 'grid';
 
 export type PageId =
   | 'workbench'
+  | 'directory'
   | 'team'
   | 'organization'
+  | 'recruitment'
   | 'attendance'
   | 'approvals'
   | 'payroll'
-  | 'admin'
-  | 'design-system';
+  | 'insights'
+  | 'admin';
 
 export type EmploymentStatus = 'probation' | 'regular' | 'resigned';
-export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
-export type ApprovalCategory = '请假申请' | '试用期转正' | '加班申请' | '部门调岗';
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn';
+export type ApprovalCategory =
+  | '请假申请'
+  | '加班申请'
+  | '异常补卡'
+  | '出差外出'
+  | '费用报销'
+  | '人事证明'
+  | '用品领用'
+  | '试用期转正'
+  | '部门调岗';
+
 export type LeaveType = 'annual' | 'comp' | 'sick';
+export type CandidateStage = 'screening' | 'interview' | 'offer' | 'preboarding' | 'onboarded';
 
 export interface ActorContext {
   userId: string;
@@ -71,6 +84,7 @@ export interface DepartmentNode {
   name: string;
   parentId: string | null;
   managerId: string | null;
+  managerName: string | null;
   headcountBudget: number;
   activeCount: number;
 }
@@ -84,6 +98,7 @@ export interface CreateDepartmentDto {
 export interface UpdateDepartmentDto {
   name?: string;
   parentId?: string | null;
+  managerId?: string | null;
   headcountBudget?: number;
 }
 
@@ -109,6 +124,18 @@ export interface EmployeeSummary {
   attendanceToday: string;
 }
 
+export interface ColleagueDirectoryItem {
+  id: string;
+  name: string;
+  avatar: string;
+  departmentId: string;
+  departmentName: string;
+  title: string;
+  location: string;
+  email: string;
+  attendanceToday: string;
+}
+
 export interface EmployeeEvent {
   id: string;
   employeeId: string;
@@ -128,9 +155,27 @@ export interface ContractRecord {
   status: 'active' | 'expiring' | 'renewed' | 'terminated';
 }
 
+export interface SalaryAdjustment {
+  id: string;
+  employeeId: string;
+  effectiveDate: string;
+  previousSalary: number;
+  newSalary: number;
+  reason: string;
+  operatorName: string;
+  createdAt: string;
+}
+
+export interface AdjustSalaryDto {
+  effectiveDate: string;
+  newSalary: number;
+  reason: string;
+}
+
 export interface EmployeeProfile360 extends EmployeeSummary {
   events: EmployeeEvent[];
   contracts: ContractRecord[];
+  salaryAdjustments: SalaryAdjustment[];
 }
 
 export interface OnboardEmployeeDto {
@@ -144,6 +189,8 @@ export interface OnboardEmployeeDto {
   email?: string;
   baseSalary?: number;
   contractYears?: number;
+  createLoginAccount?: boolean;
+  username?: string;
 }
 
 export interface UpdateEmployeeDto {
@@ -257,12 +304,41 @@ export interface ApprovalRequestDetail {
 }
 
 export interface SubmitApprovalDto {
-  category: '请假申请' | '加班申请';
+  category:
+    | '请假申请'
+    | '加班申请'
+    | '异常补卡'
+    | '出差外出'
+    | '费用报销'
+    | '人事证明'
+    | '用品领用';
   leaveType?: LeaveType;
   startDate: string;
-  days: number;
-  reason: string;
+  days?: number;
+  hours?: number;
+  makeupSlot?: '上班补卡' | '下班补卡' | '全天补卡';
+  destination?: string;
+  expenseType?: string;
+  amount?: number;
+  certificateType?: '在职证明' | '收入证明';
+  assetItem?: string;
+  quantity?: number;
   handover?: string;
+  reason: string;
+}
+
+export interface ApprovalTemplate {
+  id: string;
+  category: ApprovalCategory;
+  name: string;
+  steps: string[];
+}
+
+export interface SaveApprovalTemplateDto {
+  id?: string;
+  category: ApprovalCategory;
+  name: string;
+  steps: string[];
 }
 
 export interface PayrollRun {
@@ -278,6 +354,20 @@ export interface PayrollRun {
 export interface PayrollLineItem {
   name: string;
   amount: number;
+}
+
+export interface PayrollDraftLine {
+  employeeId: string;
+  employeeNo: string;
+  employeeName: string;
+  departmentName: string;
+  baseSalary: number;
+  allowance: number;
+  bonus: number;
+  grossPay: number;
+  socialAndHousing: number;
+  tax: number;
+  netPay: number;
 }
 
 export interface PayslipDetail {
@@ -309,6 +399,102 @@ export interface OkrGoal {
   title: string;
   progress: number;
   keyResults: KeyResult[];
+}
+
+export interface CreateOkrDto {
+  cycle: string;
+  title: string;
+  keyResults: string[];
+}
+
+export interface Announcement {
+  id: string;
+  title: string;
+  category: '公司通知' | '制度规范' | '节假安排' | '文化活动';
+  content: string;
+  isPinned: boolean;
+  authorName: string;
+  publishedAt: string;
+  isRead: boolean;
+  readCount: number;
+}
+
+export interface CreateAnnouncementDto {
+  title: string;
+  category: Announcement['category'];
+  content: string;
+  isPinned?: boolean;
+}
+
+export interface RecruitmentCandidate {
+  id: string;
+  name: string;
+  position: string;
+  departmentId: string;
+  departmentName: string;
+  stage: CandidateStage;
+  expectedJoinDate: string;
+  proposedSalary: number;
+  phone: string;
+  email: string;
+  interviewer: string;
+  notes: string;
+  createdAt: string;
+}
+
+export interface CreateCandidateDto {
+  name: string;
+  position: string;
+  departmentId: string;
+  expectedJoinDate: string;
+  proposedSalary: number;
+  phone?: string;
+  email?: string;
+  interviewer?: string;
+  notes?: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  userId: string;
+  title: string;
+  body: string;
+  category: string;
+  targetPage: PageId;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface AuditLogItem {
+  id: string;
+  actorName: string;
+  actorRole: RoleType;
+  action: string;
+  target: string;
+  detail: string;
+  createdAt: string;
+}
+
+export interface HrInsightsData {
+  totalActive: number;
+  totalBudget: number;
+  regularCount: number;
+  probationCount: number;
+  monthlyPayrollTotal: number;
+  departmentHeadcount: Array<{
+    departmentName: string;
+    activeCount: number;
+    budget: number;
+    monthlyPayroll: number;
+  }>;
+  locationDistribution: Array<{
+    location: string;
+    count: number;
+  }>;
+  approvalCategoryStats: Array<{
+    category: string;
+    count: number;
+  }>;
 }
 
 export interface DashboardAlert {

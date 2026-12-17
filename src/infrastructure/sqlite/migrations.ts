@@ -1,6 +1,6 @@
 import type { Database } from 'sql.js';
 
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 const MIGRATION_V1_SQL = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -120,7 +120,7 @@ CREATE TABLE IF NOT EXISTS approval_requests (
   leave_type TEXT,
   leave_days REAL,
   start_date TEXT,
-  status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected')),
+  status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'withdrawn')),
   created_at TEXT NOT NULL,
   FOREIGN KEY (template_id) REFERENCES approval_templates(id),
   FOREIGN KEY (applicant_id) REFERENCES employees(id)
@@ -183,14 +183,139 @@ CREATE INDEX IF NOT EXISTS idx_approvals_status ON approval_requests(status);
 CREATE INDEX IF NOT EXISTS idx_steps_req ON approval_steps(request_id);
 `;
 
+const MIGRATION_V2_TABLES_SQL = `
+CREATE TABLE IF NOT EXISTS announcements (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL,
+  content TEXT NOT NULL,
+  is_pinned INTEGER NOT NULL DEFAULT 0,
+  author_name TEXT NOT NULL,
+  published_at TEXT NOT NULL,
+  read_by_json TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE TABLE IF NOT EXISTS salary_adjustments (
+  id TEXT PRIMARY KEY,
+  employee_id TEXT NOT NULL,
+  effective_date TEXT NOT NULL,
+  previous_salary REAL NOT NULL,
+  new_salary REAL NOT NULL,
+  reason TEXT NOT NULL,
+  operator_name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (employee_id) REFERENCES employees(id)
+);
+
+CREATE TABLE IF NOT EXISTS recruitment_candidates (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  position TEXT NOT NULL,
+  department_id TEXT NOT NULL,
+  stage TEXT NOT NULL CHECK (stage IN ('screening', 'interview', 'offer', 'preboarding', 'onboarded')),
+  expected_join_date TEXT NOT NULL,
+  proposed_salary REAL NOT NULL,
+  phone TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '',
+  interviewer TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (department_id) REFERENCES departments(id)
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  category TEXT NOT NULL,
+  target_page TEXT NOT NULL,
+  is_read INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id TEXT PRIMARY KEY,
+  actor_name TEXT NOT NULL,
+  actor_role TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_salary_emp ON salary_adjustments(employee_id);
+CREATE INDEX IF NOT EXISTS idx_candidates_stage ON recruitment_candidates(stage);
+CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, is_read);
+`;
+
+function upgradeApprovalRequestsConstraint(db: Database): void {
+  const ddlRes = db.exec(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='approval_requests'"
+  );
+  const ddl = String(ddlRes[0]?.values?.[0]?.[0] ?? '');
+  if (!ddl || ddl.includes('withdrawn')) return;
+
+  db.exec('PRAGMA foreign_keys = OFF;');
+  db.exec('BEGIN TRANSACTION;');
+  try {
+    db.exec(`
+      CREATE TABLE approval_requests_v2 (
+        id TEXT PRIMARY KEY,
+        template_id TEXT NOT NULL,
+        applicant_id TEXT NOT NULL,
+        applicant_dept_id TEXT NOT NULL,
+        category TEXT NOT NULL,
+        title TEXT NOT NULL,
+        summary_json TEXT NOT NULL,
+        impact_note TEXT NOT NULL,
+        leave_type TEXT,
+        leave_days REAL,
+        start_date TEXT,
+        status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'withdrawn')),
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (template_id) REFERENCES approval_templates(id),
+        FOREIGN KEY (applicant_id) REFERENCES employees(id)
+      );
+      INSERT INTO approval_requests_v2
+      SELECT id, template_id, applicant_id, applicant_dept_id, category, title,
+             summary_json, impact_note, leave_type, leave_days, start_date, status, created_at
+      FROM approval_requests;
+      DROP TABLE approval_requests;
+      ALTER TABLE approval_requests_v2 RENAME TO approval_requests;
+      CREATE INDEX IF NOT EXISTS idx_approvals_status ON approval_requests(status);
+    `);
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+}
+
 export function runMigrations(db: Database): void {
   db.exec(MIGRATION_V1_SQL);
   const res = db.exec('SELECT MAX(version) AS v FROM schema_migrations');
   const currentVersion = Number(res[0]?.values?.[0]?.[0] ?? 0);
-  if (currentVersion < CURRENT_SCHEMA_VERSION) {
+
+  if (currentVersion < 1) {
+    db.run(
+      'INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+      [1, new Date().toISOString()]
+    );
+  }
+
+  if (currentVersion < 2) {
+    upgradeApprovalRequestsConstraint(db);
+    db.exec(MIGRATION_V2_TABLES_SQL);
     db.run(
       'INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
       [CURRENT_SCHEMA_VERSION, new Date().toISOString()]
     );
+  } else {
+    // Ensure additive V2 tables exist even if schema_migrations was already bumped
+    db.exec(MIGRATION_V2_TABLES_SQL);
   }
 }

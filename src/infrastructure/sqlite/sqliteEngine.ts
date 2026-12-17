@@ -6,7 +6,7 @@ import {
   saveSqliteSnapshot
 } from './idbStore';
 import { runMigrations } from './migrations';
-import { seedDemoData } from './seed';
+import { seedDemoData, seedV2DemoData } from './seed';
 
 const SQLITE_HEADER = 'SQLite format 3\0';
 
@@ -54,13 +54,20 @@ export class SqliteEngine {
     }
 
     db.exec('PRAGMA foreign_keys = ON;');
+    const prevVersion = (() => {
+      try {
+        return Number(db.exec('SELECT MAX(version) FROM schema_migrations')[0]?.values?.[0]?.[0] ?? 0);
+      } catch {
+        return 0;
+      }
+    })();
+
     runMigrations(db);
-    const beforeCount = Number(db.exec('SELECT COUNT(*) FROM users')[0]?.values?.[0]?.[0] ?? 0);
     seedDemoData(db);
-    const afterCount = Number(db.exec('SELECT COUNT(*) FROM users')[0]?.values?.[0]?.[0] ?? 0);
+    seedV2DemoData(db);
 
     const engine = new SqliteEngine(SQL, db, snapshot?.savedAt ?? null);
-    if (useIdb && (initialPersistNeeded || afterCount !== beforeCount)) {
+    if (useIdb && (initialPersistNeeded || prevVersion < 2)) {
       await engine.persistNow();
     }
     return engine;
@@ -97,20 +104,22 @@ export class SqliteEngine {
   }
 
   transaction<T>(fn: () => T): T {
-    this.db.exec('BEGIN TRANSACTION;');
+    const isOuter = this.transactionDepth === 0;
+    const spName = `sp_${this.transactionDepth}`;
+    this.db.exec(isOuter ? 'BEGIN TRANSACTION;' : `SAVEPOINT ${spName};`);
     this.transactionDepth += 1;
     try {
       const result = fn();
-      this.db.exec('COMMIT;');
       this.transactionDepth -= 1;
-      if (this.transactionDepth === 0) {
+      this.db.exec(isOuter ? 'COMMIT;' : `RELEASE SAVEPOINT ${spName};`);
+      if (isOuter) {
         this.schedulePersist();
       }
       return result;
     } catch (err) {
       this.transactionDepth = Math.max(0, this.transactionDepth - 1);
       try {
-        this.db.exec('ROLLBACK;');
+        this.db.exec(isOuter ? 'ROLLBACK;' : `ROLLBACK TO SAVEPOINT ${spName};`);
       } catch {
         // Ignore rollback errors if connection already rolled back
       }
@@ -144,6 +153,7 @@ export class SqliteEngine {
         }
       }
       runMigrations(candidate);
+      seedV2DemoData(candidate);
     } catch (err) {
       if (err instanceof ValidationError) throw err;
       throw new ValidationError('导入失败：无法解析该 SQLite 文件内容');
@@ -161,6 +171,7 @@ export class SqliteEngine {
     this.db.exec('PRAGMA foreign_keys = ON;');
     runMigrations(this.db);
     seedDemoData(this.db);
+    seedV2DemoData(this.db);
     await this.persistNow();
   }
 
@@ -175,7 +186,7 @@ export class SqliteEngine {
         this.lastSavedAt = await saveSqliteSnapshot(bytes);
       })
       .catch(() => {
-        // Keep in-memory operations resilient even if browser storage quota is tight
+        // Keep in-memory operations resilient when storage is restricted
       });
   }
 

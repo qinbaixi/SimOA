@@ -1,8 +1,10 @@
 import { type SqlValue } from 'sql.js';
-import { assertRole } from '../../../core/permissions';
+import { assertRole, getDefaultWorkspaceForRole } from '../../../core/permissions';
 import { IEmployeeRepository } from '../../../core/repositories';
 import {
   ActorContext,
+  AdjustSalaryDto,
+  ColleagueDirectoryItem,
   ContractDto,
   ContractRecord,
   EmployeeEvent,
@@ -14,10 +16,12 @@ import {
   OnboardEmployeeDto,
   PageResult,
   PermissionDeniedError,
+  SalaryAdjustment,
   UpdateEmployeeDto,
   ValidationError
 } from '../../../core/types/domain';
 import { SqliteEngine } from '../sqliteEngine';
+import { getDepartmentSubtreeIds, nowTimestamp, recordAuditLog } from './helpers';
 
 interface EmployeeRow {
   id: string;
@@ -78,14 +82,11 @@ export class SqliteEmployeeRepository implements IEmployeeRepository {
     const params: SqlValue[] = [];
 
     if (actor.role === 'manager') {
-      conditions.push('e.department_id = ?');
-      params.push(actor.departmentId);
+      const ids = getDepartmentSubtreeIds(this.engine, actor.departmentId);
+      conditions.push(`e.department_id IN (${ids.map(() => '?').join(', ')})`);
+      params.push(...ids);
     } else if (query.departmentId && query.departmentId !== 'all') {
-      const childDepts = this.engine.queryAll<{ id: string }>(
-        'SELECT id FROM departments WHERE parent_id = ?',
-        [query.departmentId]
-      );
-      const ids = [query.departmentId, ...childDepts.map((c) => c.id)];
+      const ids = getDepartmentSubtreeIds(this.engine, query.departmentId);
       conditions.push(`e.department_id IN (${ids.map(() => '?').join(', ')})`);
       params.push(...ids);
     }
@@ -143,6 +144,17 @@ export class SqliteEmployeeRepository implements IEmployeeRepository {
     };
   }
 
+  async listColleagueDirectory(_actor: ActorContext): Promise<ColleagueDirectoryItem[]> {
+    return this.engine.queryAll<ColleagueDirectoryItem>(
+      `SELECT e.id, e.name, e.avatar, e.department_id AS departmentId, d.name AS departmentName,
+              e.title, e.location, e.email, e.attendance_today AS attendanceToday
+       FROM employees e
+       JOIN departments d ON d.id = e.department_id
+       WHERE e.employment_status != 'resigned'
+       ORDER BY d.id, e.hire_date ASC`
+    );
+  }
+
   async getEmployeeProfile(actor: ActorContext, id: string): Promise<EmployeeProfile360> {
     const row = this.engine.queryOne<EmployeeRow>(
       `SELECT e.id, e.employee_no AS employeeNo, e.name, e.avatar, e.email, e.phone,
@@ -167,12 +179,11 @@ export class SqliteEmployeeRepository implements IEmployeeRepository {
     if (actor.role === 'employee' && actor.employeeId !== id) {
       throw new PermissionDeniedError('权限不足：员工仅可查看个人档案');
     }
-    if (
-      actor.role === 'manager' &&
-      row.departmentId !== actor.departmentId &&
-      actor.employeeId !== id
-    ) {
-      throw new PermissionDeniedError('权限不足：主管仅可查看本部门员工档案');
+    if (actor.role === 'manager') {
+      const allowedDepts = getDepartmentSubtreeIds(this.engine, actor.departmentId);
+      if (!allowedDepts.includes(row.departmentId) && actor.employeeId !== id) {
+        throw new PermissionDeniedError('权限不足：主管仅可查看本部门员工档案');
+      }
     }
 
     const events = this.engine.queryAll<EmployeeEvent>(
@@ -193,10 +204,16 @@ export class SqliteEmployeeRepository implements IEmployeeRepository {
       [id]
     );
 
+    const salaryAdjustments =
+      actor.role === 'super_admin' || actor.employeeId === id
+        ? await this.listSalaryAdjustments(actor, id)
+        : [];
+
     return {
       ...mapSummary(row),
       events,
-      contracts
+      contracts,
+      salaryAdjustments
     };
   }
 
@@ -222,7 +239,7 @@ export class SqliteEmployeeRepository implements IEmployeeRepository {
     const empCount = Number(
       this.engine.queryOne<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM employees')?.cnt ?? 0
     );
-    const id = 'emp-' + Date.now().toString(36);
+    const id = 'emp-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4);
     const employeeNo = `EMP-${1070 + empCount}`;
     const avatar = name.slice(0, 1);
     const status = input.employmentStatus ?? 'probation';
@@ -301,6 +318,23 @@ export class SqliteEmployeeRepository implements IEmployeeRepository {
          VALUES (?, ?, 'sick', '带薪病假', 2026, 5.0, 0, '需附二级以上医院证明')`,
         [`lb-${id}-sick`, id]
       );
+
+      if (input.createLoginAccount) {
+        const username =
+          input.username?.trim().toLowerCase() || employeeNo.toLowerCase().replace('-', '');
+        const userId = 'u-' + Date.now().toString(36);
+        const defaults = getDefaultWorkspaceForRole('employee');
+        this.engine.run(
+          "INSERT OR IGNORE INTO users (id, username, password_hash, role, employee_id, status) VALUES (?, ?, '123456', 'employee', ?, 'active')",
+          [userId, username, id]
+        );
+        this.engine.run(
+          "INSERT OR IGNORE INTO user_preferences (user_id, theme, accent, layout_mode, open_cards_json) VALUES (?, 'light', 'blue', ?, ?)",
+          [userId, defaults.layoutMode, JSON.stringify(defaults.openCards)]
+        );
+      }
+
+      recordAuditLog(this.engine, actor, '办理员工入职', `${name} (${employeeNo})`, `${dept.name} · ${title}`);
     });
 
     return this.getEmployeeProfile(actor, id);
@@ -311,34 +345,43 @@ export class SqliteEmployeeRepository implements IEmployeeRepository {
     id: string,
     input: UpdateEmployeeDto
   ): Promise<EmployeeSummary> {
-    assertRole(actor, ['super_admin'], '更新员工资料');
-    const existing = this.engine.queryOne<{ id: string }>(
-      'SELECT id FROM employees WHERE id = ?',
+    if (actor.role !== 'super_admin' && actor.employeeId !== id) {
+      throw new PermissionDeniedError('权限不足：仅管理员或员工本人可修改联系方式');
+    }
+    const existing = this.engine.queryOne<{ id: string; name: string }>(
+      'SELECT id, name FROM employees WHERE id = ?',
       [id]
     );
     if (!existing) throw new NotFoundError('员工不存在');
 
-    if (input.title !== undefined) {
-      this.engine.run('UPDATE employees SET title = ? WHERE id = ?', [input.title.trim(), id]);
-    }
-    if (input.phone !== undefined) {
-      this.engine.run('UPDATE employees SET phone = ? WHERE id = ?', [input.phone.trim(), id]);
-    }
-    if (input.email !== undefined) {
-      this.engine.run('UPDATE employees SET email = ? WHERE id = ?', [input.email.trim(), id]);
-    }
-    if (input.location !== undefined) {
-      this.engine.run('UPDATE employees SET location = ? WHERE id = ?', [input.location.trim(), id]);
-    }
-    if (input.baseSalary !== undefined) {
-      this.engine.run('UPDATE employees SET base_salary = ? WHERE id = ?', [
-        Number(input.baseSalary),
-        id
-      ]);
-    }
+    this.engine.transaction(() => {
+      if (input.phone !== undefined) {
+        this.engine.run('UPDATE employees SET phone = ? WHERE id = ?', [input.phone.trim(), id]);
+      }
+      if (input.email !== undefined) {
+        this.engine.run('UPDATE employees SET email = ? WHERE id = ?', [input.email.trim(), id]);
+      }
+      if (actor.role === 'super_admin') {
+        if (input.title !== undefined) {
+          this.engine.run('UPDATE employees SET title = ? WHERE id = ?', [input.title.trim(), id]);
+        }
+        if (input.location !== undefined) {
+          this.engine.run('UPDATE employees SET location = ? WHERE id = ?', [
+            input.location.trim(),
+            id
+          ]);
+        }
+        if (input.baseSalary !== undefined) {
+          this.engine.run('UPDATE employees SET base_salary = ? WHERE id = ?', [
+            Number(input.baseSalary),
+            id
+          ]);
+        }
+      }
+      recordAuditLog(this.engine, actor, '更新员工档案', existing.name, '更新基础信息');
+    });
 
-    const profile = await this.getEmployeeProfile(actor, id);
-    return profile;
+    return this.getEmployeeProfile(actor, id);
   }
 
   async recordLifecycleTransition(
@@ -394,6 +437,7 @@ export class SqliteEmployeeRepository implements IEmployeeRepository {
           [id]
         );
         this.engine.run("UPDATE contracts SET status = 'terminated' WHERE employee_id = ?", [id]);
+        this.engine.run("UPDATE users SET status = 'disabled' WHERE employee_id = ?", [id]);
       } else if (event.eventType === 'renew_contract') {
         title = '劳动合同续签确认';
         summary = summary || '已续签 3 年期固定期限劳动合同';
@@ -410,6 +454,7 @@ export class SqliteEmployeeRepository implements IEmployeeRepository {
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
         [eventId, id, event.eventType, event.effectiveDate, title, summary, event.effectiveDate]
       );
+      recordAuditLog(this.engine, actor, title, emp.name, summary);
     });
 
     return {
@@ -428,14 +473,35 @@ export class SqliteEmployeeRepository implements IEmployeeRepository {
     employeeId: string,
     input: ContractDto
   ): Promise<ContractRecord> {
-    assertRole(actor, ['super_admin'], '更新劳动合同');
+    assertRole(actor, ['super_admin'], '管理劳动合同');
+    const emp = this.engine.queryOne<{ name: string }>(
+      'SELECT name FROM employees WHERE id = ?',
+      [employeeId]
+    );
+    if (!emp) throw new NotFoundError('员工不存在');
     const id = 'ct-' + Date.now().toString(36);
     this.engine.transaction(() => {
+      this.engine.run(
+        "UPDATE contracts SET status = 'renewed' WHERE employee_id = ? AND status IN ('active', 'expiring')",
+        [employeeId]
+      );
       this.engine.run(
         'INSERT INTO contracts (id, employee_id, contract_type, start_date, end_date, status) VALUES (?, ?, ?, ?, ?, ?)',
         [id, employeeId, input.contractType, input.startDate, input.endDate, 'active']
       );
       this.engine.run('UPDATE employees SET contract_warning = NULL WHERE id = ?', [employeeId]);
+      this.engine.run(
+        `INSERT INTO employee_events (id, employee_id, event_type, effective_date, title, summary, created_at)
+         VALUES (?, ?, 'renew_contract', ?, '签署新劳动合同', ?, ?)`,
+        [
+          'ev-' + Date.now().toString(36),
+          employeeId,
+          input.startDate,
+          `${input.contractType}（${input.startDate} ~ ${input.endDate}）`,
+          input.startDate
+        ]
+      );
+      recordAuditLog(this.engine, actor, '签订/续签合同', emp.name, `${input.contractType} 至 ${input.endDate}`);
     });
     return {
       id,
@@ -444,6 +510,97 @@ export class SqliteEmployeeRepository implements IEmployeeRepository {
       startDate: input.startDate,
       endDate: input.endDate,
       status: 'active'
+    };
+  }
+
+  async listSalaryAdjustments(
+    actor: ActorContext,
+    employeeId: string
+  ): Promise<SalaryAdjustment[]> {
+    if (actor.role !== 'super_admin' && actor.employeeId !== employeeId) {
+      throw new PermissionDeniedError('权限不足：仅管理员或员工本人可查看调薪记录');
+    }
+    const rows = this.engine.queryAll<SalaryAdjustment>(
+      `SELECT id, employee_id AS employeeId, effective_date AS effectiveDate,
+              previous_salary AS previousSalary, new_salary AS newSalary,
+              reason, operator_name AS operatorName, created_at AS createdAt
+       FROM salary_adjustments
+       WHERE employee_id = ?
+       ORDER BY effective_date DESC, rowid DESC`,
+      [employeeId]
+    );
+    return rows.map((r) => ({
+      ...r,
+      previousSalary: Number(r.previousSalary),
+      newSalary: Number(r.newSalary)
+    }));
+  }
+
+  async adjustSalary(
+    actor: ActorContext,
+    employeeId: string,
+    dto: AdjustSalaryDto
+  ): Promise<SalaryAdjustment> {
+    assertRole(actor, ['super_admin'], '办理员工定调薪');
+    const nextSalary = Number(dto.newSalary);
+    if (!Number.isFinite(nextSalary) || nextSalary <= 0) {
+      throw new ValidationError('请输入有效的调薪后月薪金额');
+    }
+    const reason = dto.reason.trim();
+    if (!reason) {
+      throw new ValidationError('请填写调薪说明');
+    }
+
+    const emp = this.engine.queryOne<{ id: string; name: string; baseSalary: number }>(
+      'SELECT id, name, base_salary AS baseSalary FROM employees WHERE id = ?',
+      [employeeId]
+    );
+    if (!emp) throw new NotFoundError('员工不存在');
+
+    const prevSalary = Number(emp.baseSalary);
+    const id = 'sa-' + Date.now().toString(36);
+    const createdAt = nowTimestamp();
+
+    this.engine.transaction(() => {
+      this.engine.run('UPDATE employees SET base_salary = ? WHERE id = ?', [
+        nextSalary,
+        employeeId
+      ]);
+      this.engine.run(
+        `INSERT INTO salary_adjustments (
+          id, employee_id, effective_date, previous_salary, new_salary, reason, operator_name, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, employeeId, dto.effectiveDate, prevSalary, nextSalary, reason, actor.displayName, createdAt]
+      );
+      this.engine.run(
+        `INSERT INTO employee_events (id, employee_id, event_type, effective_date, title, summary, created_at)
+         VALUES (?, ?, 'salary_adjust', ?, '薪酬调整生效', ?, ?)`,
+        [
+          'ev-' + Date.now().toString(36),
+          employeeId,
+          dto.effectiveDate,
+          `月度基本薪资由 ¥${prevSalary} 调整至 ¥${nextSalary}（${reason}）`,
+          dto.effectiveDate
+        ]
+      );
+      recordAuditLog(
+        this.engine,
+        actor,
+        '办理员工调薪',
+        emp.name,
+        `¥${prevSalary} -> ¥${nextSalary}（${reason}）`
+      );
+    });
+
+    return {
+      id,
+      employeeId,
+      effectiveDate: dto.effectiveDate,
+      previousSalary: prevSalary,
+      newSalary: nextSalary,
+      reason,
+      operatorName: actor.displayName,
+      createdAt
     };
   }
 }

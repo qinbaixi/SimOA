@@ -5,7 +5,6 @@ export function seedDemoData(db: Database): void {
   const existingUsers = Number(countRes[0]?.values?.[0]?.[0] ?? 0);
   if (existingUsers > 0) return;
 
-  // 1. Departments
   const departments: Array<[string, string, string | null, string | null, number]> = [
     ['rd', '研发中心', null, 'emp-4', 58],
     ['rd-fe', '前端与体验组', 'rd', 'emp-4', 20],
@@ -21,7 +20,6 @@ export function seedDemoData(db: Database): void {
     );
   }
 
-  // 2. Employees
   const employees: Array<[
     string,
     string,
@@ -250,7 +248,6 @@ export function seedDemoData(db: Database): void {
     );
   }
 
-  // 3. Users & Preferences (demo password: 123456)
   const users: Array<[string, string, string, string, string, string]> = [
     ['u1', 'admin', '123456', 'super_admin', 'emp-0', 'active'],
     ['u2', 'manager', '123456', 'manager', 'emp-7', 'active'],
@@ -279,7 +276,6 @@ export function seedDemoData(db: Database): void {
     );
   }
 
-  // 4. Employee Lifecycle Events
   const events: Array<[string, string, string, string, string, string, string]> = [
     ['ev-1', 'emp-1', 'promote', '2025-09-01', '年度晋升 · 高级产品设计师', '由 P5 晋升至 P6，负责核心工作台体验升级', '2025-09-01'],
     ['ev-2', 'emp-1', 'regularize', '2024-06-18', '试用期转正', '试用期考核等级 A，按期正式转正', '2024-06-18'],
@@ -301,7 +297,6 @@ export function seedDemoData(db: Database): void {
     );
   }
 
-  // 5. Contracts
   const contracts: Array<[string, string, string, string, string, string]> = [
     ['ct-0', 'emp-0', '无固定期限劳动合同', '2021-06-01', '长期有效', 'active'],
     ['ct-1', 'emp-1', '固定期限劳动合同（3年）', '2024-03-18', '2027-03-17', 'active'],
@@ -322,7 +317,6 @@ export function seedDemoData(db: Database): void {
     );
   }
 
-  // 6. Leave Balances (2026)
   for (const emp of employees) {
     const empId = emp[0];
     const annualTotal = empId === 'emp-4' || empId === 'emp-0' ? 12.0 : empId === 'emp-2' || empId === 'emp-6' ? 5.0 : 10.0;
@@ -341,7 +335,6 @@ export function seedDemoData(db: Database): void {
     );
   }
 
-  // 7. Attendance Records (2026-12 for key users)
   const sampleDays: Array<[number, string | null, string | null, string, string]> = [
     [1, '09:22', '18:35', 'normal', '正常出勤'],
     [2, '09:18', '18:42', 'normal', '正常出勤'],
@@ -350,7 +343,7 @@ export function seedDemoData(db: Database): void {
     [5, null, null, 'weekend', '周末休息'],
     [6, null, null, 'weekend', '周末休息'],
     [7, '09:26', '18:38', 'normal', '正常出勤'],
-    [8, '09:41', '18:55', 'late', '迟到 11 分钟（未扣款提醒）'],
+    [8, '09:41', '18:55', 'late', '迟到 11 分钟（可点击下方申请补卡说明）'],
     [9, '09:14', '18:36', 'normal', '正常出勤'],
     [10, '09:20', '18:44', 'normal', '正常出勤'],
     [11, '09:19', '12:05', 'leave', '下午调休假 0.5 天'],
@@ -369,7 +362,6 @@ export function seedDemoData(db: Database): void {
     }
   }
 
-  // 8. Approval Templates & Requests
   const templates: Array<[string, string, string, string]> = [
     ['tpl-leave', '请假申请', '通用请假审批', JSON.stringify(['部门主管审批', '考勤归档'])],
     ['tpl-probation', '试用期转正', '员工试用期转正审批', JSON.stringify(['部门主管评估', '管理员归档'])],
@@ -505,7 +497,6 @@ export function seedDemoData(db: Database): void {
     );
   }
 
-  // 9. Payroll Runs & Payslips
   db.run(
     'INSERT INTO payroll_runs (id, year_month, status, headcount, total_gross, total_net, published_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
     ['run-2026-11', '2026-11', 'published', 11, 294800, 232567.5, '2026-12-05']
@@ -594,7 +585,6 @@ export function seedDemoData(db: Database): void {
     );
   }
 
-  // 10. OKR Goals (2026 Q4)
   const okrs: Array<[string, string, string, string, number, string]> = [
     [
       'okr-1',
@@ -616,7 +606,7 @@ export function seedDemoData(db: Database): void {
       64,
       JSON.stringify([
         { id: 'kr-21', text: 'KR1：完成 3 套主题与强调色变量体系设计', progress: 85 },
-        { id: 'kr-22', text: 'KR2：完成本地 SQLite 仓储契约接口联调', progress: 43 }
+        { id: 'kr-22', text: 'KR2：完成本地数据仓储契约接口联调', progress: 43 }
       ])
     ],
     [
@@ -647,5 +637,222 @@ export function seedDemoData(db: Database): void {
       'INSERT INTO okr_goals (id, owner_id, cycle, title, progress, key_results_json) VALUES (?, ?, ?, ?, ?, ?)',
       row
     );
+  }
+}
+
+export function seedV2DemoData(db: Database): void {
+  // 1. Extended approval templates & sample approved certificate request
+  const extraTemplates: Array<[string, string, string, string]> = [
+    ['tpl-makeup', '异常补卡', '考勤异常补卡审批', JSON.stringify(['部门主管审批', '考勤自动修正'])],
+    ['tpl-trip', '出差外出', '因公出差/外出申请', JSON.stringify(['部门主管审批'])],
+    ['tpl-expense', '费用报销', '日常差旅及办公费用报销', JSON.stringify(['部门主管审批', '财务运营复核'])],
+    ['tpl-cert', '人事证明', '在职及收入证明开具', JSON.stringify(['人事行政用印确认'])],
+    ['tpl-asset', '用品领用', '办公设备及物资领用', JSON.stringify(['行政资产登记'])]
+  ];
+  for (const row of extraTemplates) {
+    db.run(
+      'INSERT OR IGNORE INTO approval_templates (id, category, name, workflow_json) VALUES (?, ?, ?, ?)',
+      row
+    );
+  }
+
+  db.run(
+    `INSERT OR IGNORE INTO approval_requests (
+      id, template_id, applicant_id, applicant_dept_id, category, title,
+      summary_json, impact_note, leave_type, leave_days, start_date, status, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, 'approved', ?)`,
+    [
+      'apr-105',
+      'tpl-cert',
+      'emp-1',
+      'design',
+      '人事证明',
+      '林知微 申请开具《在职证明》',
+      JSON.stringify([
+        { label: '证明类型', value: '在职证明' },
+        { label: '使用日期', value: '2026-12-15' },
+        { label: '办理用途', value: '办理个人居住证续签材料' }
+      ]),
+      '已审批用印，可在详情页点击「查看/打印证明」直接导出电子证明件。',
+      '2026-12-15',
+      '12-15 10:20'
+    ]
+  );
+  db.run(
+    `INSERT OR IGNORE INTO approval_steps (id, request_id, step_order, approver_name, decision, comment, acted_at)
+     VALUES ('st-10', 'apr-105', 1, '林知微 发起申请', 'done', '办理个人居住证续签材料', '12-15 10:20')`
+  );
+  db.run(
+    `INSERT OR IGNORE INTO approval_steps (id, request_id, step_order, approver_name, decision, comment, acted_at)
+     VALUES ('st-11', 'apr-105', 2, '陈序 用印确认', 'done', '已核准生成电子证明', '12-15 10:45')`
+  );
+
+  // 2. Announcements
+  const annCount = Number(db.exec('SELECT COUNT(*) FROM announcements')[0]?.values?.[0]?.[0] ?? 0);
+  if (annCount === 0) {
+    const announcements: Array<[string, string, string, string, number, string, string, string]> = [
+      [
+        'ann-1',
+        '关于 2027 年元旦放假及 12 月考勤核对的通知',
+        '节假安排',
+        '各位同事：根据国家法定节假日安排，2027年1月1日（周五）至1月3日（周日）放假调休共 3 天，1月4日正常上班。请于12月31日前在「假勤管理」核对本月考勤记录，如有忘打卡或迟到情况请及时提交补卡申请。',
+        1,
+        '陈序 · 组织运营部',
+        '2026-12-16',
+        JSON.stringify(['u1'])
+      ],
+      [
+        'ann-2',
+        '2026 Q4 季度 OKR 自评与进度更新即将开启',
+        '公司通知',
+        '请全员于12月25日前在「薪酬与绩效 -> 季度 OKR」中完成本季度关键结果进度更新，也可按需新增下季度目标规划，便于主管开展年度复盘沟通。',
+        0,
+        '陈序 · 组织运营部',
+        '2026-12-14',
+        JSON.stringify(['u1', 'u2'])
+      ],
+      [
+        'ann-3',
+        '新版电子证明自助开具与费用报销上线指引',
+        '制度规范',
+        '即日起，在职证明、收入证明、异常补卡、出差外出、费用报销及办公用品领用均可通过顶栏「+ 发起申请」或工作台快捷办事入口在线提交。已批准的在职/收入证明支持直接生成带印章预览并打印。',
+        0,
+        '许嘉禾 · HRBP 团队',
+        '2026-12-12',
+        JSON.stringify(['u1', 'u3'])
+      ]
+    ];
+    for (const row of announcements) {
+      db.run(
+        `INSERT INTO announcements (id, title, category, content, is_pinned, author_name, published_at, read_by_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        row
+      );
+    }
+  }
+
+  // 3. Salary Adjustments
+  const salCount = Number(db.exec('SELECT COUNT(*) FROM salary_adjustments')[0]?.values?.[0]?.[0] ?? 0);
+  if (salCount === 0) {
+    const adjustments: Array<[string, string, string, number, number, string, string, string]> = [
+      ['sa-1', 'emp-1', '2025-09-01', 19000, 22000, '年度晋升 P6（高级产品设计师）调薪', '陈序', '2025-09-01'],
+      ['sa-2', 'emp-1', '2024-06-18', 17500, 19000, '试用期转正定级调整', '陈序', '2024-06-18'],
+      ['sa-3', 'emp-4', '2025-07-04', 30000, 34000, '核心架构骨干年度绩效激励调薪', '陈序', '2025-07-04'],
+      ['sa-4', 'emp-3', '2025-04-10', 17000, 19000, '调岗担任品牌内容经理岗位定薪', '陈序', '2025-04-10']
+    ];
+    for (const row of adjustments) {
+      db.run(
+        `INSERT INTO salary_adjustments (id, employee_id, effective_date, previous_salary, new_salary, reason, operator_name, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        row
+      );
+    }
+  }
+
+  // 4. Recruitment Candidates
+  const candCount = Number(db.exec('SELECT COUNT(*) FROM recruitment_candidates')[0]?.values?.[0]?.[0] ?? 0);
+  if (candCount === 0) {
+    const candidates: Array<[string, string, string, string, string, string, number, string, string, string, string, string]> = [
+      [
+        'cand-1',
+        '顾星辞',
+        '产品运营专员',
+        'design',
+        'preboarding',
+        '2026-12-20',
+        18000,
+        '138-5510-9021',
+        'xingci.gu@example.com',
+        '林知微 / 陈序',
+        '已完成 Offer 签署与入职信息收集，待正式办理入职建档',
+        '2026-12-10'
+      ],
+      [
+        'cand-2',
+        '谢明朗',
+        '资深前端工程师',
+        'rd-fe',
+        'offer',
+        '2027-01-06',
+        29000,
+        '139-6620-3318',
+        'minglang.xie@example.com',
+        '陆深',
+        '已发放正式 Offer，等待候选人确认入职体检报告',
+        '2026-12-12'
+      ],
+      [
+        'cand-3',
+        '程远舟',
+        '数据平台工程师',
+        'rd-be',
+        'interview',
+        '2027-01-15',
+        31000,
+        '137-8842-1190',
+        'yuanzhou.cheng@example.com',
+        '陆深',
+        '二面技术架构评价良好，本周安排 HR 终面沟通',
+        '2026-12-14'
+      ],
+      [
+        'cand-4',
+        '方知南',
+        '商业化增长经理',
+        'growth',
+        'screening',
+        '2027-01-20',
+        24000,
+        '136-2291-7745',
+        'zhinan.fang@example.com',
+        '沈若琳',
+        '具备 SaaS 客户拓展背景，待预约用人部门初面',
+        '2026-12-15'
+      ]
+    ];
+    for (const row of candidates) {
+      db.run(
+        `INSERT INTO recruitment_candidates (
+          id, name, position, department_id, stage, expected_join_date, proposed_salary,
+          phone, email, interviewer, notes, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        row
+      );
+    }
+  }
+
+  // 5. Notifications
+  const notifCount = Number(db.exec('SELECT COUNT(*) FROM notifications')[0]?.values?.[0]?.[0] ?? 0);
+  if (notifCount === 0) {
+    const notifications: Array<[string, string, string, string, string, string, number, string]> = [
+      ['ntf-1', 'u1', '待审批提醒：张明远试用期转正', '张明远已提交转正述职材料，请及时审批确认。', '审批提醒', 'approvals', 0, '昨天 16:15'],
+      ['ntf-2', 'u1', '合同即将到期预警', '市场增长部苏晏清劳动合同将于 11 天后到期，建议发起续签。', '人事预警', 'organization', 0, '今天 09:00'],
+      ['ntf-3', 'u2', '团队调休申请待处理', '唐骁申请 2026-12-18 调休假 1.0 天，请确认交接安排。', '审批提醒', 'approvals', 0, '今天 09:42'],
+      ['ntf-4', 'u3', '您的《在职证明》已审批通过', '可在「审批中心 -> 已处理」中直接查看并打印电子证明件。', '证明通知', 'approvals', 0, '12-15 10:45']
+    ];
+    for (const row of notifications) {
+      db.run(
+        `INSERT INTO notifications (id, user_id, title, body, category, target_page, is_read, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        row
+      );
+    }
+  }
+
+  // 6. Audit Logs
+  const auditCount = Number(db.exec('SELECT COUNT(*) FROM audit_logs')[0]?.values?.[0]?.[0] ?? 0);
+  if (auditCount === 0) {
+    const logs: Array<[string, string, string, string, string, string, string]> = [
+      ['aud-1', '陈序', 'super_admin', '发放月度工资条', '2026-11 薪酬批次', '完成 11 名在职员工工资核算并释放电子工资条', '2026-12-05 15:00'],
+      ['aud-2', '陈序', 'super_admin', '审批人事证明', '林知微（在职证明）', '审核通过并签发个人居住证续签用印证明', '2026-12-15 10:45'],
+      ['aud-3', '许嘉禾', 'super_admin', '发布制度公告', '电子证明与报销指引', '向全员推送新自助办事流程公告', '2026-12-12 09:30']
+    ];
+    for (const row of logs) {
+      db.run(
+        `INSERT INTO audit_logs (id, actor_name, actor_role, action, target, detail, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        row
+      );
+    }
   }
 }

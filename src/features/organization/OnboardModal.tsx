@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { useApp } from '../../app/AppContext';
-import { DepartmentNode } from '../../core/types/domain';
+import { DepartmentNode, EmploymentStatus } from '../../core/types/domain';
 
 export const OnboardModal: React.FC = () => {
   const {
@@ -15,11 +15,15 @@ export const OnboardModal: React.FC = () => {
   } = useApp();
 
   const [departments, setDepartments] = useState<DepartmentNode[]>([]);
-  const [name, setName] = useState('顾星辞');
+  const [name, setName] = useState('');
   const [departmentId, setDepartmentId] = useState('design');
-  const [title, setTitle] = useState('产品运营专员');
+  const [title, setTitle] = useState('');
   const [hireDate, setHireDate] = useState('2026-12-16');
   const [baseSalary, setBaseSalary] = useState('18000');
+  const [location, setLocation] = useState('上海 · 静安职场');
+  const [phone, setPhone] = useState('');
+  const [employmentStatus, setEmploymentStatus] = useState<EmploymentStatus>('probation');
+  const [createLoginAccount, setCreateLoginAccount] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -49,12 +53,20 @@ export const OnboardModal: React.FC = () => {
         departmentId,
         title,
         hireDate,
+        location,
+        phone,
+        employmentStatus,
         baseSalary: Number(baseSalary) || 18000,
-        employmentStatus: 'probation'
+        createLoginAccount
       });
+      setName('');
+      setTitle('');
+      setPhone('');
       setOnboardModalOpen(false);
       openEmployeeProfile(profile.id);
-      notifyDataChanged(`${profile.name} 已入职建档并生成电子合同与假期账户`);
+      notifyDataChanged(
+        `${profile.name} 已入职建档${createLoginAccount ? '并开通登录账号（默认密码 123456）' : ''}`
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : '入职建档失败', 'error');
     } finally {
@@ -70,7 +82,7 @@ export const OnboardModal: React.FC = () => {
       aria-label="新员工入职建档"
       onClick={() => setOnboardModalOpen(false)}
     >
-      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-panel" style={{ maxWidth: '560px' }} onClick={(e) => e.stopPropagation()}>
         <div
           style={{
             padding: '16px 20px',
@@ -106,6 +118,7 @@ export const OnboardModal: React.FC = () => {
                   className="field-input"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
+                  placeholder="请输入员工姓名"
                   required
                 />
               </div>
@@ -134,9 +147,25 @@ export const OnboardModal: React.FC = () => {
                   className="field-input"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
+                  placeholder="例如：产品运营专员"
                   required
                 />
               </div>
+              <div>
+                <label className="field-label" htmlFor="ob-status">初始用工状态</label>
+                <select
+                  id="ob-status"
+                  className="field-input"
+                  value={employmentStatus}
+                  onChange={(e) => setEmploymentStatus(e.target.value as EmploymentStatus)}
+                >
+                  <option value="probation">试用期（3 个月）</option>
+                  <option value="regular">正式员工</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="stat-grid-3">
               <div>
                 <label className="field-label" htmlFor="ob-date">入职日期</label>
                 <input
@@ -147,22 +176,46 @@ export const OnboardModal: React.FC = () => {
                   onChange={(e) => setHireDate(e.target.value)}
                 />
               </div>
+              <div>
+                <label className="field-label" htmlFor="ob-salary">月度基本薪资（元）</label>
+                <input
+                  id="ob-salary"
+                  type="number"
+                  className="field-input tabular-nums"
+                  value={baseSalary}
+                  onChange={(e) => setBaseSalary(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="ob-loc">办公职场</label>
+                <input
+                  id="ob-loc"
+                  className="field-input"
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                />
+              </div>
             </div>
 
             <div>
-              <label className="field-label" htmlFor="ob-salary">月度基本薪资（元，用于自动算薪）</label>
+              <label className="field-label" htmlFor="ob-phone">联系电话（选填）</label>
               <input
-                id="ob-salary"
-                type="number"
+                id="ob-phone"
                 className="field-input tabular-nums"
-                value={baseSalary}
-                onChange={(e) => setBaseSalary(e.target.value)}
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="138-0000-0000"
               />
             </div>
 
-            <div className="banner badge-primary">
-              提交后将写入本地 SQLite，并自动同步至「组织与员工」花名册与月度算薪名单。
-            </div>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={createLoginAccount}
+                onChange={(e) => setCreateLoginAccount(e.target.checked)}
+              />
+              <span>同步开通 SimOA 员工自助登录账号（以工号小写为账号，默认密码 123456）</span>
+            </label>
           </div>
 
           <div

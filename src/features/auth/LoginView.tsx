@@ -174,7 +174,7 @@ export const LoginView: React.FC = () => {
                 flexWrap: 'wrap'
               }}
             >
-              <span>内置本地 SQLite WASM 引擎</span>
+              <span>本地离线安全存储，刷新不丢失</span>
               <span>已就绪 · 自动保存</span>
             </div>
           </section>

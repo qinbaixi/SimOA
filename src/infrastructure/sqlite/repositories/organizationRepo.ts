@@ -9,6 +9,7 @@ import {
   ValidationError
 } from '../../../core/types/domain';
 import { SqliteEngine } from '../sqliteEngine';
+import { getDepartmentSubtreeIds, recordAuditLog } from './helpers';
 
 export class SqliteOrganizationRepository implements IOrganizationRepository {
   constructor(private engine: SqliteEngine) {}
@@ -21,14 +22,16 @@ export class SqliteOrganizationRepository implements IOrganizationRepository {
       name: string;
       parentId: string | null;
       managerId: string | null;
+      managerName: string | null;
       headcountBudget: number;
       directCount: number;
     }>(
       `SELECT d.id, d.name, d.parent_id AS parentId, d.manager_id AS managerId,
-              d.headcount_budget AS headcountBudget,
+              m.name AS managerName, d.headcount_budget AS headcountBudget,
               (SELECT COUNT(*) FROM employees e
                WHERE e.department_id = d.id AND e.employment_status != 'resigned') AS directCount
        FROM departments d
+       LEFT JOIN employees m ON m.id = d.manager_id
        ORDER BY CASE WHEN d.parent_id IS NULL THEN 0 ELSE 1 END, d.id`
     );
 
@@ -37,11 +40,11 @@ export class SqliteOrganizationRepository implements IOrganizationRepository {
       name: row.name,
       parentId: row.parentId,
       managerId: row.managerId,
+      managerName: row.managerName,
       headcountBudget: Number(row.headcountBudget),
       activeCount: Number(row.directCount)
     }));
 
-    // Roll up child department counts into parent department
     for (const parent of nodes) {
       const childrenSum = nodes
         .filter((child) => child.parentId === parent.id)
@@ -52,7 +55,8 @@ export class SqliteOrganizationRepository implements IOrganizationRepository {
     }
 
     if (actor.role === 'manager') {
-      return nodes.filter((n) => n.id === actor.departmentId);
+      const allowedIds = new Set(getDepartmentSubtreeIds(this.engine, actor.departmentId));
+      return nodes.filter((n) => allowedIds.has(n.id));
     }
     return nodes;
   }
@@ -65,15 +69,19 @@ export class SqliteOrganizationRepository implements IOrganizationRepository {
     }
     const id = 'dept-' + Date.now().toString(36);
     const budget = Math.max(1, Number(input.headcountBudget ?? 10));
-    this.engine.run(
-      'INSERT INTO departments (id, name, parent_id, manager_id, headcount_budget) VALUES (?, ?, ?, ?, ?)',
-      [id, cleanName, input.parentId ?? null, null, budget]
-    );
+    this.engine.transaction(() => {
+      this.engine.run(
+        'INSERT INTO departments (id, name, parent_id, manager_id, headcount_budget) VALUES (?, ?, ?, ?, ?)',
+        [id, cleanName, input.parentId ?? null, null, budget]
+      );
+      recordAuditLog(this.engine, actor, '新建部门', cleanName, `预算编制 ${budget} 人`);
+    });
     return {
       id,
       name: cleanName,
       parentId: input.parentId ?? null,
       managerId: null,
+      managerName: null,
       headcountBudget: budget,
       activeCount: 0
     };
@@ -98,14 +106,21 @@ export class SqliteOrganizationRepository implements IOrganizationRepository {
     if (!existing) throw new NotFoundError('部门不存在');
 
     const nextName = input.name?.trim() || existing.name;
-    const nextParent = input.parentId !== undefined ? input.parentId : existing.parentId;
+    const nextParent =
+      input.parentId !== undefined ? (input.parentId === id ? null : input.parentId) : existing.parentId;
+    const nextManager = input.managerId !== undefined ? input.managerId : existing.managerId;
     const nextBudget =
-      input.headcountBudget !== undefined ? input.headcountBudget : existing.headcountBudget;
+      input.headcountBudget !== undefined
+        ? Math.max(1, Number(input.headcountBudget))
+        : existing.headcountBudget;
 
-    this.engine.run(
-      'UPDATE departments SET name = ?, parent_id = ?, headcount_budget = ? WHERE id = ?',
-      [nextName, nextParent, nextBudget, id]
-    );
+    this.engine.transaction(() => {
+      this.engine.run(
+        'UPDATE departments SET name = ?, parent_id = ?, manager_id = ?, headcount_budget = ? WHERE id = ?',
+        [nextName, nextParent, nextManager, nextBudget, id]
+      );
+      recordAuditLog(this.engine, actor, '编辑部门', nextName, `预算编制 ${nextBudget} 人`);
+    });
 
     const tree = await this.getDepartmentTree(actor);
     const updated = tree.find((d) => d.id === id);
